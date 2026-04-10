@@ -1,0 +1,154 @@
+# Backend Spec
+
+## Scope
+- `be/` is a standalone Express auth API for the frontend in `../fe`.
+- The backend can be replaced later, so the stable part is the HTTP contract and auth flow, not the current implementation details.
+- Runtime target for this repo should be treated as modern Node.js, but current dependency choices were originally written for older Node versions.
+
+## Runtime And Entry Points
+- Main entry: `src/index.js`
+- Optional destructive setup script: `src/setup.js`
+- Package manager: npm
+- Current app type: ESM (`"type": "module"`)
+- Transport: HTTP JSON API with cookie-based refresh token and bearer access token
+- Local DB orchestration: Docker Compose in `docker-compose.yml`
+
+## Architecture
+- Framework: Express 4
+- Persistence: Sequelize + PostgreSQL
+- Auth model:
+  - Access token is returned in JSON response.
+  - Refresh token is stored in DB and also sent via `httpOnly` cookie.
+  - Protected endpoints expect `Authorization: Bearer <accessToken>`.
+  - JWT signing/verification is currently implemented locally in `src/services/jwtService.js` with HS256 over Node `crypto`, not delegated to a third-party runtime library.
+- Email flow:
+  - Registration creates inactive user with `activationToken`.
+  - Activation link is sent by SMTP.
+  - Activation endpoint nulls `activationToken` and immediately authenticates user.
+
+## Directory Structure
+- `src/index.js`: app bootstrap, CORS, JSON parser, routers, error middleware
+- `src/routes/`: route definitions grouped by domain
+- `src/controllers/`: HTTP handlers and response formatting
+- `src/services/`: business logic and infrastructure adapters
+- `src/models/`: Sequelize models and associations
+- `src/middlewares/`: auth and error pipeline
+- `src/utils/db.js`: Sequelize connection config
+- `src/exceptions/ApiError.js`: normalized application error object
+- `src/setup.js`: schema sync helper; currently dangerous because it forces table recreation
+
+## Local Docker DB
+- Compose project name: `auth`
+- Container name: `auth-db`
+- Network name: `auth_network`
+- Volume name: `auth_pg_data`
+- Host/container port mapping: `5433:5432`
+- Postgres image: `postgres:18`
+- Volume mount path for this image version: `/var/lib/postgresql`
+- Local startup flow:
+  - `npm run db:up`
+  - `npm run db:logs`
+  - `npm run db:setup`
+
+## HTTP Contract
+- `POST /registration`
+  - input: `{ email, password }`
+  - output: `{ message: "OK" }`
+- `GET /activation/:activationToken`
+  - output on success: `{ user, accessToken }` and `refreshToken` cookie
+- `POST /login`
+  - input: `{ email, password }`
+  - output on success: `{ user, accessToken }` and `refreshToken` cookie
+- `POST /logout`
+  - clears refresh cookie and stored refresh token
+- `GET /refresh`
+  - reads refresh cookie, returns `{ user, accessToken }`
+- `GET /users`
+  - requires bearer access token
+  - returns activated users only
+
+## Data Model
+- `User`
+  - `email` unique, required
+  - `password` hashed with bcrypt
+  - `activationToken` nullable; `null` means active
+- `Token`
+  - stores one refresh token per user
+  - `Token.belongsTo(User)`, `User.hasOne(Token)`
+
+## Request Flow
+- Registration:
+  - validate payload in controller
+  - check uniqueness in `userService`
+  - hash password
+  - persist user with activation token
+  - send activation email
+- Login:
+  - load user by email
+  - compare password with bcrypt
+  - issue access + refresh tokens
+  - persist refresh token in DB
+  - set refresh cookie
+- Refresh:
+  - read refresh cookie
+  - validate token signature + expiry
+  - confirm token exists in DB
+  - reissue token pair
+
+## Security Model
+- Strengths:
+  - Passwords are hashed with bcrypt.
+  - Refresh token is stored in `httpOnly` cookie.
+  - Protected route uses bearer token middleware.
+  - Refresh token is persisted server-side, which allows invalidation on logout.
+  - Token signatures are checked with `timingSafeEqual`.
+- Constraints and assumptions:
+  - Secrets come from `.env`.
+  - SMTP credentials and DB credentials are expected to be local/dev credentials.
+  - Current token payload contains user id and email only.
+
+## Critical Risks And Problem Areas
+- JWT dependency drift:
+  - Runtime JWT handling was moved to local code in `src/services/jwtService.js`, but `jsonwebtoken` still remains in `package.json` as unused dependency debt and can mislead future changes.
+- Custom crypto maintenance:
+  - The local JWT implementation is intentionally minimal and works for current HS256 needs, but any expansion of claims, algorithms, or standards compliance should be done carefully.
+- Docker naming and storage drift:
+  - This repo previously mixed Compose project names (`be` vs `auth`), explicit container names, and reused volumes. That caused stale labels, port collisions, and accidental data reuse across attempts.
+- Postgres 18 volume layout:
+  - For the current image, mounting data at `/var/lib/postgresql/data` caused restart-loop errors. The working mount point here is `/var/lib/postgresql`.
+- Cookie settings for local dev:
+  - `sameSite: 'none'` with `secure: true` is fragile for plain HTTP local development and may break refresh flow depending on browser/origin setup.
+- Frontend/backend origin mismatch:
+  - Backend CORS uses `CLIENT_URL=http://localhost:5173`, while frontend env uses `APP_API_URL=http://127.0.0.1:5000`; mixing `localhost` and `127.0.0.1` can create avoidable cookie/CORS issues.
+- Token TTLs are demo-level:
+  - Access token `5s` and refresh token `30s` are extremely short and create noisy auth churn.
+- Destructive setup:
+  - `src/setup.js` uses `sequelize.sync({ force: true })`, which drops and recreates tables.
+- Missing hardening:
+  - No rate limiting on login/registration.
+  - No password policy beyond minimum length.
+  - No audit logging.
+  - No CSRF strategy documented for refresh/logout cookie endpoints.
+- Operational gaps:
+  - No healthcheck endpoint.
+  - No tests.
+  - No migration system; schema lifecycle is implicit.
+
+## Replacement Guidance
+- If backend is replaced, preserve:
+  - endpoint paths
+  - request/response shapes
+  - activation flow semantics
+  - cookie + bearer dual-token model, unless frontend is updated in the same change
+- If auth model changes, update frontend services and interceptor flow at the same time.
+
+## Working Rules For Future Changes
+- Treat `src/services/jwtService.js` as a security-sensitive seam; keep any changes narrow and verify token generation/validation together.
+- Remove unused auth dependencies if runtime no longer relies on them.
+- Treat `src/setup.js` as unsafe unless explicitly invoked for local reset.
+- Do not reuse a Postgres volume across different Compose project names unless that is an explicit migration step.
+- If a local port is occupied, change only the host side of the mapping (`HOST:5432`), not the container-side Postgres port.
+- Any auth change must be checked against:
+  - refresh cookie transport
+  - CORS origin
+  - frontend interceptor retry behavior

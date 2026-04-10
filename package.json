@@ -5,7 +5,13 @@
   "description": "",
   "main": "src/index.js",
   "scripts": {
-    "start": "nodemon src/index.js"
+    "start": "nodemon src/index.js",
+    "db:up": "docker compose up -d",
+    "db:down": "docker compose down",
+    "db:stop": "docker compose stop",
+    "db:logs": "docker compose logs -f db",
+    "db:reset": "docker compose down -v",
+    "db:setup": "node src/setup.js"
   },
   "keywords": [],
   "author": "",

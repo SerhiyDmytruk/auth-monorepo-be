@@ -1,7 +1,7 @@
 import bcrypt from 'bcrypt';
 
 import { ApiError } from '../exceptions/ApiError.js';
-import { User } from '../models/user.js';
+import { User } from '../models/User.js';
 import { jwtService } from '../services/jwtService.js';
 import { tokenService } from '../services/tokenService.js';
 import { userService } from '../services/userService.js';

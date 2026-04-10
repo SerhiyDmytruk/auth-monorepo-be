@@ -3,7 +3,7 @@ import { v4 as uuidv4 } from 'uuid';
 
 import { emailService } from '../services/emailService.js';
 import { ApiError } from '../exceptions/ApiError.js';
-import { User } from '../models/user.js';
+import { User } from '../models/User.js';
 
 function getAllActive() {
   return User.findAll({

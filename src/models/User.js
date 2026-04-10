@@ -1,17 +1,23 @@
 import { DataTypes } from 'sequelize';
 import { sequelize } from '../utils/db.js';
 
-export const User = sequelize.define('user', {
-  email: {
-    type: DataTypes.STRING,
-    unique: true,
-    allowNull: false,
+export const User = sequelize.define(
+  'User',
+  {
+    email: {
+      type: DataTypes.STRING,
+      unique: true,
+      allowNull: false,
+    },
+    password: {
+      type: DataTypes.STRING,
+      allowNull: false,
+    },
+    activationToken: {
+      type: DataTypes.STRING,
+    },
   },
-  password: {
-    type: DataTypes.STRING,
-    allowNull: false,
+  {
+    tableName: 'users',
   },
-  activationToken: {
-    type: DataTypes.STRING,
-  },
-});
+);
